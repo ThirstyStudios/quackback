@@ -33,7 +33,7 @@ const log = logger.child({ component: 'portal-access' })
 export type PortalAccessDecision =
   | {
       granted: true
-      reason: 'public' | 'team' | 'domain' | 'invite' | 'widget' | 'segment'
+      reason: 'public' | 'team' | 'domain' | 'invite' | 'widget' | 'segment' | 'sso'
     }
   | {
       granted: false
@@ -209,6 +209,27 @@ async function resolvePortalAccess(): Promise<PortalAccessDecision> {
     }
   }
 
+  // XBert build: has the visitor signed in with a customer login?
+  // Fail CLOSED on DB error: a lookup failure never grants access.
+  let hasCustomerSsoAccount = false
+  const { getCustomerOidcProviderIds } = await import('@/lib/server/auth/customer-oidc')
+  const customerOidcIds = [...getCustomerOidcProviderIds()]
+  if (isAuthenticated && session?.user && customerOidcIds.length > 0) {
+    const { account, and: dbAnd, inArray } = await import('@/lib/server/db')
+    try {
+      const accountRow = await db.query.account.findFirst({
+        where: dbAnd(
+          eq(account.userId, session.user.id as UserId),
+          inArray(account.providerId, customerOidcIds)
+        ),
+        columns: { id: true },
+      })
+      hasCustomerSsoAccount = !!accountRow
+    } catch {
+      hasCustomerSsoAccount = false
+    }
+  }
+
   const { evaluatePortalAccess } = await import('@/lib/server/domains/settings/portal-access')
   // Widget identify is verified-only (backend-signed ssoToken; GH issue
   // #300), so HMAC verification is structural, not a per-workspace toggle.
@@ -242,6 +263,7 @@ async function resolvePortalAccess(): Promise<PortalAccessDecision> {
     hasViaWidgetMarker,
     identifyVerificationEnabled,
     isInAllowedSegment,
+    hasCustomerSsoAccount,
   })
 
   // Return only the decision. Never include allowedDomains, widgetSignIn,

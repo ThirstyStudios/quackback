@@ -330,12 +330,16 @@ async function createAuth() {
   // Two of the predicate's inputs (whether the provider asserts a verified
   // address, and an admin override) also need a column that has not landed yet.
   const { oidcTrustedProviderIds } = await import('./provider-trust')
+  // XBert build: customer OIDC providers stay untrusted, so linking to an
+  // existing account needs the IdP's email_verified (see customer-oidc.ts).
+  const { getCustomerOidcProviderIds } = await import('./customer-oidc')
+  const customerOidcIds = getCustomerOidcProviderIds()
   trustedProviders.push(
     ...oidcTrustedProviderIds(
       oidcConfigs.map((c) => c.providerId),
       providerRows,
       log
-    )
+    ).filter((id) => !customerOidcIds.has(id))
   )
 
   // Layer A registration filter: an OAuth provider is registered on
